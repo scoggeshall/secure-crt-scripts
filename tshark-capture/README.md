@@ -38,15 +38,21 @@ Update the constants near the top of the script if Wireshark is installed elsewh
 
 ## Output
 
-Captures are written to:
+Captures are written under:
 
-`C:\Logs\TShark\`
+`C:\LOGS CRT\TShark\`
 
-Example:
+The script mirrors SecureCRT's session-folder and session-name convention:
 
-`Ethernet_20261210_084500.pcapng`
+- Session folders are reproduced beneath the TShark output directory (the equivalent of `%F`).
+- The session name is included in the capture filename (the equivalent of `%S`).
+- A timestamp and adapter name are added to keep captures unique and identifiable.
 
-The output directory is created automatically if it does not exist.
+Example for a session named `Branch-RTR01` in the `Routers` folder:
+
+`C:\LOGS CRT\TShark\Routers\Branch-RTR01_20261210_091530_Ethernet.pcapng`
+
+If the session has no folder, the capture is written directly under `C:\LOGS CRT\TShark\`. Directories are created automatically.
 
 ## Usage
 
