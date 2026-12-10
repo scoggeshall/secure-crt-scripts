@@ -46,7 +46,7 @@ Example:
 
 `<session>_20261210_084500_Ethernet.pcapng`
 
-The session-specific output directory is created automatically if it does not exist. SecureCRT's session path is used like its `%F` (session folder) and `%S` (session name) log substitutions.
+The session-folder output directory is created automatically if it does not exist. Captures are named with the SecureCRT session name (%S), timestamp, and adapter. SecureCRT's session path is used like its `%F` (session folder) and `%S` (session name) log substitutions.
 
 ## Usage
 
