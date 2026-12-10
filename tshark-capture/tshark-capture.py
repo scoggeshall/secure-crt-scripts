@@ -39,6 +39,20 @@ def RunProcess(args):
         return (-1, "", str(error))
 
 
+def DecodeOutput(output):
+    """Decode subprocess output for Python 2/3 compatibility."""
+    if output is None:
+        return ""
+    try:
+        encoding = "mbcs"
+        return output.decode(encoding, "replace")
+    except (AttributeError, LookupError):
+        try:
+            return output.decode("utf-8", "replace")
+        except AttributeError:
+            return output
+
+
 def GetInterfaces():
     """Read the current interface list from TShark; do not persist interface numbers."""
     if not os.path.isfile(TSHARK_EXE):
@@ -52,14 +66,14 @@ def GetInterfaces():
     code, output, error = RunProcess([TSHARK_EXE, "-D"])
     if code != 0:
         crt.Dialog.MessageBox(
-            "Unable to list capture interfaces.\n\n" + str(error),
+            "Unable to list capture interfaces.\n\n" + DecodeOutput(error),
             "TShark Error",
             0
         )
         return []
 
     interfaces = []
-    for line in output.splitlines():
+    for line in DecodeOutput(output).splitlines():
         match = re.match(r"^\s*(\d+)\.\s+(.+?)\s*$", line)
         if match:
             interfaces.append((match.group(1), match.group(2)))
@@ -150,52 +164,109 @@ def GetDuration():
 
 
 def GetSessionPathParts():
-    """Return sanitized SecureCRT session folders and session name.
-
-    Session.Path is relative to SecureCRT's Sessions directory. The final
-    component is the session name; preceding components are its %F folder.
-    """
+    """Return sanitized SecureCRT session folders and session name."""
     try:
         session_path = crt.Session.Path
     except Exception:
-        session_path = "Default"
+        session_path = None
 
-    session_path = session_path.replace("/", "\\").strip("\\")
-    parts = [part for part in session_path.split("\\") if part]
+    if not session_path:
+        crt.Dialog.MessageBox(
+            "SecureCRT did not provide a session path. Open a named session "
+            "and run the script again.",
+            "TShark Capture",
+            0
+        )
+        return None
 
-    if not parts:
-        parts = ["Default"]
+    session_path = session_path.replace("/", "\\")
+    is_absolute_path = bool(re.match(r"^(?:[A-Za-z]:|\\\\)", session_path))
+    if is_absolute_path:
+        path_parts = [part for part in session_path.split("\\") if part]
+        sessions_index = None
+        for index in range(len(path_parts)):
+            if path_parts[index].lower() == "sessions":
+                sessions_index = index
+        if sessions_index is None or sessions_index + 1 >= len(path_parts):
+            crt.Dialog.MessageBox(
+                "Unable to determine the SecureCRT session name from:\n" +
+                session_path,
+                "TShark Capture",
+                0
+            )
+            return None
+        path_parts = path_parts[sessions_index + 1:]
+        if path_parts[-1].lower().endswith(".ini"):
+            path_parts[-1] = path_parts[-1][:-4]
+    else:
+        path_parts = [part for part in session_path.split("\\") if part]
+
+    if not path_parts:
+        crt.Dialog.MessageBox(
+            "SecureCRT did not provide a usable session name.",
+            "TShark Capture",
+            0
+        )
+        return None
 
     safe_parts = []
-    for part in parts:
-        safe = re.sub(r"[^A-Za-z0-9._ -]", "_", part).strip(" .")
-        safe_parts.append(safe if safe else "Default")
+    for part in path_parts:
+        safe = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", part).rstrip(" .")
+        if not safe:
+            safe = "Session"
+        if re.match(r"^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)", safe, re.I):
+            safe = "_" + safe
+        safe_parts.append(safe)
 
     return (safe_parts[:-1], safe_parts[-1])
 
 
+def SanitizeAdapterName(adapter_name):
+    safe = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", adapter_name).rstrip(" .")
+    if not safe:
+        safe = "Adapter"
+    if re.match(r"^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)", safe, re.I):
+        safe = "_" + safe
+    return safe
+
+
 def MakeCapturePath(adapter_name):
-    session_folders, session_name = GetSessionPathParts()
+    session_parts = GetSessionPathParts()
+    if session_parts is None:
+        return None
+
+    session_folders, session_name = session_parts
     output_dir = os.path.join(CAPTURE_DIR, *session_folders)
 
     try:
         if not os.path.isdir(output_dir):
             os.makedirs(output_dir)
-    except Exception as error:
-        crt.Dialog.MessageBox(
-            "Unable to create capture directory:\\n" +
-            output_dir + "\\n\\n" + str(error),
-            "TShark Error",
-            0
-        )
-        return None
+    except OSError as error:
+        if not os.path.isdir(output_dir):
+            crt.Dialog.MessageBox(
+                "Unable to create capture directory:\n" +
+                output_dir + "\n\n" + str(error),
+                "TShark Error",
+                0
+            )
+            return None
 
-    safe_adapter = re.sub(
-        r"[^A-Za-z0-9_-]", "", adapter_name.replace(" ", "_")
-    )
+    safe_adapter = SanitizeAdapterName(adapter_name)
     timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
     filename = session_name + "_" + timestamp + "_" + safe_adapter + ".pcapng"
-    return os.path.join(output_dir, filename)
+    capture_file = os.path.join(output_dir, filename)
+    if os.path.exists(capture_file):
+        sequence = 2
+        while True:
+            filename = (
+                session_name + "_" + timestamp + "_" + safe_adapter +
+                "_" + str(sequence) + ".pcapng"
+            )
+            capture_file = os.path.join(output_dir, filename)
+            if not os.path.exists(capture_file):
+                break
+            sequence += 1
+    return capture_file
 
 
 def OpenInWireshark(capture_file):
@@ -285,7 +356,7 @@ def CapturePackets():
         crt.Dialog.MessageBox(
             "TShark capture failed.\n"
             "Exit code: " + str(code) + "\n\n" +
-            str(error) + "\n" + str(output),
+            DecodeOutput(error) + "\n" + DecodeOutput(output),
             "TShark Capture Error",
             0
         )
@@ -349,14 +420,15 @@ def Main():
     if not os.path.isdir(CAPTURE_DIR):
         try:
             os.makedirs(CAPTURE_DIR)
-        except Exception as error:
-            crt.Dialog.MessageBox(
-                "Unable to create capture directory:\n" +
-                CAPTURE_DIR + "\n\n" + str(error),
-                "TShark Error",
-                0
-            )
-            return
+        except OSError as error:
+            if not os.path.isdir(CAPTURE_DIR):
+                crt.Dialog.MessageBox(
+                    "Unable to create capture directory:\n" +
+                    CAPTURE_DIR + "\n\n" + str(error),
+                    "TShark Error",
+                    0
+                )
+                return
 
     while True:
         choice = PromptChoice(
