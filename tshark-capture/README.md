@@ -44,9 +44,9 @@ Captures are written to:
 
 Example:
 
-`Ethernet_20261210_084500.pcapng`
+`<session>_20261210_084500_Ethernet.pcapng`
 
-The output directory is created automatically if it does not exist.
+The session-specific output directory is created automatically if it does not exist. SecureCRT's session path is used like its `%F` (session folder) and `%S` (session name) log substitutions.
 
 ## Usage
 
