@@ -8,7 +8,6 @@
 import datetime
 import os
 import re
-import socket
 import subprocess
 import uuid
 
@@ -248,14 +247,14 @@ def SanitizeAdapterName(adapter_name):
     return SanitizeComponent(adapter_name, "Adapter")
 
 
+def GetHostname():
+    hostname = os.environ.get("COMPUTERNAME", "")
+    return hostname if hostname and hostname.strip() else "Capture"
+
+
 def MakeCapturePath(adapter_name, session_parts):
     if session_parts is None:
-        try:
-            default_name = socket.gethostname()
-        except Exception:
-            default_name = ""
-        if not default_name or not default_name.strip():
-            default_name = "Capture"
+        default_name = GetHostname()
         capture_name = crt.Dialog.Prompt(
             "Enter a capture name:",
             "TShark - Capture Name",

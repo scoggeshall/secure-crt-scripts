@@ -138,14 +138,22 @@ class CaptureTests(unittest.TestCase):
         ]:
             with self.subTest(response=response, hostname=hostname):
                 self.crt.Dialog.responses = [response]
-                with mock.patch.object(namespace["socket"], "gethostname", return_value=hostname):
+                with mock.patch.dict(os.environ, {"COMPUTERNAME": hostname}):
                     result = make("Ethernet", None)
                 self.assertEqual(os.path.dirname(result), self.temp.name)
                 self.assertTrue(os.path.basename(result).startswith(prefix))
         self.crt.Dialog.responses = [""]
-        with mock.patch.object(namespace["socket"], "gethostname", side_effect=OSError("unavailable")):
+        with mock.patch.dict(os.environ, {}, clear=True):
             self.assertTrue(os.path.basename(make("Ethernet", None)).startswith("Capture_"))
         self.assertEqual(self.crt.Dialog.prompts[-1][2], "Capture")
+
+    def test_hostname_environment(self):
+        get_hostname = namespace["GetHostname"]
+        for value, expected in [("Workstation", "Workstation"), ("", "Capture"), ("  ", "Capture")]:
+            with self.subTest(value=value), mock.patch.dict(os.environ, {"COMPUTERNAME": value}):
+                self.assertEqual(get_hostname(), expected)
+        with mock.patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(get_hostname(), "Capture")
 
     def test_directory_error_and_collision(self):
         make = namespace["MakeCapturePath"]

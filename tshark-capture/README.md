@@ -62,7 +62,7 @@ For example, the `Routers\Branch-RTR01` session produces:
 
 For a root-level session, the file is written directly under `C:\LOGS CRT\TShark`. Missing base and nested session directories are created automatically. Session folders, session names, and adapter names are sanitized for Windows path-component restrictions.
 
-The originating session is recorded before the script switches tabs. If its path is unavailable or unusable, the script prompts for a capture name, defaulting to the local hostname (or `Capture` if hostname lookup fails). Canceling or leaving the prompt empty accepts that default. The sanitized name is saved directly under the base directory, for example:
+The originating session is recorded before the script switches tabs. If its path is unavailable or unusable, the script prompts for a capture name, defaulting to the Windows `COMPUTERNAME` environment variable (or `Capture` if it is missing or empty). Canceling or leaving the prompt empty accepts that default. The sanitized name is saved directly under the base directory, for example:
 
 `C:\LOGS CRT\TShark\WAN-Test_20261210_091530_Ethernet.pcapng`
 
