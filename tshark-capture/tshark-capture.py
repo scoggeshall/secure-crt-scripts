@@ -1,0 +1,353 @@
+# $language = "python"
+# $interface = "1.0"
+#
+# TShark Capture
+# Captures packets to PCAPNG files and optionally opens them in Wireshark.
+# Run from SecureCRT on Windows.
+
+import datetime
+import os
+import re
+import subprocess
+
+SCRIPT_VERSION = "1.0"
+
+TSHARK_EXE = r"C:\Program Files\Wireshark\tshark.exe"
+WIRESHARK_EXE = r"C:\Program Files\Wireshark\Wireshark.exe"
+CAPTURE_DIR = r"C:\Logs\TShark"
+
+CAPTURE_FILTERS = [
+    ("All traffic", ""),
+    ("DNS", "port 53"),
+    ("TCP", "tcp"),
+    ("UDP", "udp"),
+    ("ICMP / ICMPv6", "icmp or icmp6")
+]
+
+
+def RunProcess(args):
+    """Run a process and return (exit_code, stdout, stderr)."""
+    try:
+        process = subprocess.Popen(
+            args,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE
+        )
+        stdout, stderr = process.communicate()
+        return (process.returncode, stdout, stderr)
+    except Exception as error:
+        return (-1, "", str(error))
+
+
+def GetInterfaces():
+    """Read the current interface list from TShark; do not persist interface numbers."""
+    if not os.path.isfile(TSHARK_EXE):
+        crt.Dialog.MessageBox(
+            "TShark executable not found:\n" + TSHARK_EXE,
+            "TShark Error",
+            0
+        )
+        return []
+
+    code, output, error = RunProcess([TSHARK_EXE, "-D"])
+    if code != 0:
+        crt.Dialog.MessageBox(
+            "Unable to list capture interfaces.\n\n" + str(error),
+            "TShark Error",
+            0
+        )
+        return []
+
+    interfaces = []
+    for line in output.splitlines():
+        match = re.match(r"^\s*(\d+)\.\s+(.+?)\s*$", line)
+        if match:
+            interfaces.append((match.group(1), match.group(2)))
+
+    if not interfaces:
+        crt.Dialog.MessageBox(
+            "TShark did not return any capture interfaces.",
+            "TShark",
+            0
+        )
+
+    return interfaces
+
+
+def PromptChoice(title, prompt, options, default):
+    message = prompt + "\n\n"
+    for index in range(len(options)):
+        message += str(index + 1) + ". " + options[index] + "\n"
+
+    value = crt.Dialog.Prompt(message, title, str(default), False)
+    if not value:
+        return None
+
+    try:
+        choice = int(value)
+    except Exception:
+        return None
+
+    if choice < 1 or choice > len(options):
+        return None
+
+    return choice - 1
+
+
+def SelectInterface(interfaces):
+    labels = []
+    for number, name in interfaces:
+        labels.append("[" + number + "] " + name)
+
+    selected = PromptChoice(
+        "TShark - Capture Interface",
+        "Select the network adapter:",
+        labels,
+        1
+    )
+
+    if selected is None:
+        return None
+
+    return interfaces[selected]
+
+
+def SelectCaptureFilter():
+    labels = [item[0] for item in CAPTURE_FILTERS]
+    selected = PromptChoice(
+        "TShark - Capture Filter",
+        "Select a capture filter (BPF):",
+        labels,
+        1
+    )
+
+    if selected is None:
+        return None
+
+    return CAPTURE_FILTERS[selected]
+
+
+def GetDuration():
+    value = crt.Dialog.Prompt(
+        "Capture duration in seconds (1-86400):",
+        "TShark - Capture Duration",
+        "60",
+        False
+    )
+
+    if not value:
+        return None
+
+    try:
+        duration = int(value)
+    except Exception:
+        return None
+
+    if duration < 1 or duration > 86400:
+        return None
+
+    return duration
+
+
+def MakeCapturePath(adapter_name):
+    if not os.path.isdir(CAPTURE_DIR):
+        try:
+            os.makedirs(CAPTURE_DIR)
+        except Exception as error:
+            crt.Dialog.MessageBox(
+                "Unable to create capture directory:\n" +
+                CAPTURE_DIR + "\n\n" + str(error),
+                "TShark Error",
+                0
+            )
+            return None
+
+    safe_name = re.sub(r"[^A-Za-z0-9_-]", "", adapter_name.replace(" ", "_"))
+    timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+    return os.path.join(
+        CAPTURE_DIR,
+        safe_name + "_" + timestamp + ".pcapng"
+    )
+
+
+def OpenInWireshark(capture_file):
+    if not os.path.isfile(WIRESHARK_EXE):
+        crt.Dialog.MessageBox(
+            "Capture completed, but Wireshark was not found:\n" +
+            WIRESHARK_EXE + "\n\nCapture file:\n" + capture_file,
+            "TShark",
+            0
+        )
+        return
+
+    try:
+        subprocess.Popen([WIRESHARK_EXE, capture_file])
+    except Exception as error:
+        crt.Dialog.MessageBox(
+            "Unable to launch Wireshark:\n" + str(error) +
+            "\n\nCapture file:\n" + capture_file,
+            "TShark",
+            0
+        )
+
+
+def CapturePackets():
+    interfaces = GetInterfaces()
+    if not interfaces:
+        return
+
+    selected_interface = SelectInterface(interfaces)
+    if selected_interface is None:
+        return
+
+    selected_filter = SelectCaptureFilter()
+    if selected_filter is None:
+        return
+
+    duration = GetDuration()
+    if duration is None:
+        crt.Dialog.MessageBox(
+            "Invalid duration. Enter a whole number from 1 to 86400.",
+            "TShark",
+            0
+        )
+        return
+
+    interface_number, interface_name = selected_interface
+    filter_name, capture_filter = selected_filter
+    capture_file = MakeCapturePath(interface_name)
+
+    if not capture_file:
+        return
+
+    message = (
+        "Capture settings\n"
+        "------------------------------\n"
+        "Interface: " + interface_name + "\n"
+        "Filter: " + filter_name + "\n"
+        "Duration: " + str(duration) + " seconds\n\n"
+        "Output file:\n" + capture_file +
+        "\n\nStart capture?"
+    )
+
+    if crt.Dialog.MessageBox(message, "Confirm TShark Capture", 4) != 6:
+        return
+
+    args = [
+        TSHARK_EXE,
+        "-i", interface_number,
+        "-a", "duration:" + str(duration),
+        "-w", capture_file
+    ]
+
+    if capture_filter:
+        args.extend(["-f", capture_filter])
+
+    crt.Dialog.MessageBox(
+        "Capture is starting.\n\n"
+        "TShark will run for up to " + str(duration) + " seconds.\n"
+        "The script will wait for the capture to finish.",
+        "TShark Capture",
+        0
+    )
+
+    code, output, error = RunProcess(args)
+
+    if code != 0:
+        crt.Dialog.MessageBox(
+            "TShark capture failed.\n"
+            "Exit code: " + str(code) + "\n\n" +
+            str(error) + "\n" + str(output),
+            "TShark Capture Error",
+            0
+        )
+        return
+
+    if not os.path.isfile(capture_file):
+        crt.Dialog.MessageBox(
+            "TShark returned successfully, but the capture file was not found:\n" +
+            capture_file,
+            "TShark Capture Error",
+            0
+        )
+        return
+
+    result = crt.Dialog.MessageBox(
+        "Capture completed.\n\n"
+        "Interface: " + interface_name + "\n"
+        "Filter: " + filter_name + "\n"
+        "File:\n" + capture_file +
+        "\n\nOpen this capture in Wireshark?",
+        "TShark Capture Complete",
+        4
+    )
+
+    if result == 6:
+        OpenInWireshark(capture_file)
+
+
+def OpenExistingCapture():
+    capture_file = crt.Dialog.Prompt(
+        "Enter the full path to a PCAP or PCAPNG file:",
+        "Open Capture in Wireshark",
+        CAPTURE_DIR + "\\",
+        False
+    )
+
+    if not capture_file:
+        return
+
+    capture_file = capture_file.strip().strip('"')
+    if not os.path.isfile(capture_file):
+        crt.Dialog.MessageBox(
+            "Capture file not found:\n" + capture_file,
+            "TShark",
+            0
+        )
+        return
+
+    OpenInWireshark(capture_file)
+
+
+def Main():
+    if not os.path.isfile(TSHARK_EXE):
+        crt.Dialog.MessageBox(
+            "TShark executable not found:\n" + TSHARK_EXE,
+            "TShark Error",
+            0
+        )
+        return
+
+    if not os.path.isdir(CAPTURE_DIR):
+        try:
+            os.makedirs(CAPTURE_DIR)
+        except Exception as error:
+            crt.Dialog.MessageBox(
+                "Unable to create capture directory:\n" +
+                CAPTURE_DIR + "\n\n" + str(error),
+                "TShark Error",
+                0
+            )
+            return
+
+    while True:
+        choice = PromptChoice(
+            "TShark Capture v" + SCRIPT_VERSION,
+            "Choose an action:",
+            [
+                "Capture packets to PCAPNG",
+                "Open an existing PCAP / PCAPNG",
+                "Exit"
+            ],
+            1
+        )
+
+        if choice is None or choice == 2:
+            return
+        elif choice == 0:
+            CapturePackets()
+        elif choice == 1:
+            OpenExistingCapture()
+
+
+Main()
