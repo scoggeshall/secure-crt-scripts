@@ -8,7 +8,9 @@
 import datetime
 import os
 import re
+import socket
 import subprocess
+import uuid
 
 SCRIPT_VERSION = "1.0"
 
@@ -31,7 +33,8 @@ def RunProcess(args):
         process = subprocess.Popen(
             args,
             stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE
+            stderr=subprocess.PIPE,
+            creationflags=0x08000000 if os.name == "nt" else 0
         )
         stdout, stderr = process.communicate()
         return (process.returncode, stdout, stderr)
@@ -86,6 +89,31 @@ def GetInterfaces():
         )
 
     return interfaces
+
+
+def CheckNpcap():
+    """Check the Npcap kernel service without modifying its state."""
+    system_root = os.environ.get("SystemRoot", r"C:\Windows")
+    sc = os.path.join(system_root, "System32", "sc.exe")
+    code, output, error = RunProcess([sc, "query", "npcap"])
+    if code != 0:
+        crt.Dialog.MessageBox(
+            "Unable to query the Npcap driver. Verify Npcap is installed "
+            "and its npcap service is available.\n\n" + DecodeOutput(error) +
+            "\n" + DecodeOutput(output),
+            "Npcap Error",
+            0
+        )
+        return False
+    if not re.search(r":\s*4\s+\S+", DecodeOutput(output)):
+        crt.Dialog.MessageBox(
+            "The Npcap driver is not reported as running. Verify its "
+            "installation and service state before capturing.",
+            "Npcap Error",
+            0
+        )
+        return False
+    return True
 
 
 def PromptChoice(title, prompt, options, default):
@@ -154,32 +182,42 @@ def GetDuration():
 
     try:
         duration = int(value)
-    except Exception:
-        return None
+    except (TypeError, ValueError):
+        duration = 0
 
     if duration < 1 or duration > 86400:
+        crt.Dialog.MessageBox(
+            "Invalid duration. Enter a whole number from 1 to 86400.",
+            "TShark",
+            0
+        )
         return None
 
     return duration
 
 
-def GetSessionPathParts():
-    """Return sanitized SecureCRT session folders and session name."""
-    try:
-        session_path = crt.Session.Path
-    except Exception:
-        session_path = None
+def SanitizeComponent(value, default):
+    safe = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", value).rstrip(" .")
+    if not safe:
+        safe = default
+    if re.match(r"^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)", safe, re.I):
+        safe = "_" + safe
+    return safe
 
-    if not session_path:
-        crt.Dialog.MessageBox(
-            "SecureCRT did not provide a session path. Open a named session "
-            "and run the script again.",
-            "TShark Capture",
-            0
-        )
+
+def GetSessionPathParts(session=None, sanitize=True):
+    """Return (folders, name), or None if the session path is unusable."""
+    try:
+        if session is None:
+            session = crt.Session
+        session_path = session.Path
+        session_path = session_path.replace("/", "\\")
+    except Exception:
         return None
 
-    session_path = session_path.replace("/", "\\")
+    if not session_path or session_path.endswith("\\"):
+        return None
+
     is_absolute_path = bool(re.match(r"^(?:[A-Za-z]:|\\\\)", session_path))
     if is_absolute_path:
         path_parts = [part for part in session_path.split("\\") if part]
@@ -187,53 +225,46 @@ def GetSessionPathParts():
         for index in range(len(path_parts)):
             if path_parts[index].lower() == "sessions":
                 sessions_index = index
+                break
         if sessions_index is None or sessions_index + 1 >= len(path_parts):
-            crt.Dialog.MessageBox(
-                "Unable to determine the SecureCRT session name from:\n" +
-                session_path,
-                "TShark Capture",
-                0
-            )
             return None
         path_parts = path_parts[sessions_index + 1:]
         if path_parts[-1].lower().endswith(".ini"):
             path_parts[-1] = path_parts[-1][:-4]
     else:
         path_parts = [part for part in session_path.split("\\") if part]
+        if len(path_parts) == 1 and path_parts[0].lower() == "default":
+            return None
 
-    if not path_parts:
-        crt.Dialog.MessageBox(
-            "SecureCRT did not provide a usable session name.",
-            "TShark Capture",
-            0
-        )
+    if not path_parts or not path_parts[-1].strip(" ."):
         return None
 
-    safe_parts = []
-    for part in path_parts:
-        safe = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", part).rstrip(" .")
-        if not safe:
-            safe = "Session"
-        if re.match(r"^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)", safe, re.I):
-            safe = "_" + safe
-        safe_parts.append(safe)
-
-    return (safe_parts[:-1], safe_parts[-1])
+    if sanitize:
+        path_parts = [SanitizeComponent(part, "Session") for part in path_parts]
+    return (path_parts[:-1], path_parts[-1])
 
 
 def SanitizeAdapterName(adapter_name):
-    safe = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", adapter_name).rstrip(" .")
-    if not safe:
-        safe = "Adapter"
-    if re.match(r"^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)", safe, re.I):
-        safe = "_" + safe
-    return safe
+    return SanitizeComponent(adapter_name, "Adapter")
 
 
-def MakeCapturePath(adapter_name):
-    session_parts = GetSessionPathParts()
+def MakeCapturePath(adapter_name, session_parts):
     if session_parts is None:
-        return None
+        try:
+            default_name = socket.gethostname()
+        except Exception:
+            default_name = ""
+        if not default_name or not default_name.strip():
+            default_name = "Capture"
+        capture_name = crt.Dialog.Prompt(
+            "Enter a capture name:",
+            "TShark - Capture Name",
+            default_name,
+            False
+        )
+        if not capture_name or not capture_name.strip():
+            capture_name = default_name
+        session_parts = ([], SanitizeComponent(capture_name.strip(), "Capture"))
 
     session_folders, session_name = session_parts
     output_dir = os.path.join(CAPTURE_DIR, *session_folders)
@@ -269,6 +300,114 @@ def MakeCapturePath(adapter_name):
     return capture_file
 
 
+def GetTSharkTab():
+    """Find a connected, root-level saved TShark session in this window."""
+    matches = []
+    try:
+        for index in range(1, crt.GetTabCount() + 1):
+            tab = crt.GetTab(index)
+            parts = GetSessionPathParts(tab.Session, False)
+            if parts and not parts[0] and parts[1].lower() == "tshark":
+                if tab.Session.Connected:
+                    matches.append(tab)
+    except Exception as error:
+        crt.Dialog.MessageBox(
+            "Unable to inspect SecureCRT tabs:\n" + str(error),
+            "TShark Capture Error",
+            0
+        )
+        return None
+    if len(matches) == 1:
+        return matches[0]
+    if len(matches) > 1:
+        crt.Dialog.MessageBox(
+            "More than one connected TShark session is open. Leave only "
+            "one connected TShark tab in this window and retry.",
+            "TShark Capture Error",
+            0
+        )
+        return None
+    crt.Dialog.MessageBox(
+        "No connected root-level saved TShark session was found in this "
+        "SecureCRT window. Open it manually, ensure PowerShell is at an "
+        "idle prompt, and run the script again.",
+        "TShark Capture Error",
+        0
+    )
+    return None
+
+
+def PowerShellQuote(value):
+    return "'" + value.replace("'", "''") + "'"
+
+
+def MarkerExpression(marker):
+    middle = len(marker) // 2
+    return PowerShellQuote(marker[:middle]) + "+" + PowerShellQuote(marker[middle:])
+
+
+def RunCaptureInTab(tab, args, duration):
+    """Probe the confirmed idle shell, then wait for the command's status."""
+    token = uuid.uuid4().hex
+    ready = "TSHARK_READY_" + token
+    started = "TSHARK_STARTED_" + token
+    status_marker = "TSHARK_STATUS_" + token + ":"
+    end = "TSHARK_END_" + token
+    probe = (
+        "if ($PSVersionTable.PSVersion) { [Console]::WriteLine((" +
+        MarkerExpression(ready) + ")) }"
+    )
+    command = (
+        "[Console]::WriteLine((" + MarkerExpression(started) + ")); "
+        "$global:LASTEXITCODE = -1; try { & " +
+        " ".join([PowerShellQuote(arg) for arg in args]) +
+        "; $scrtCaptureExit = $LASTEXITCODE } catch { $scrtCaptureExit = -1; "
+        "[Console]::Error.WriteLine($_) }; [Console]::WriteLine((" +
+        MarkerExpression(status_marker) + ")+$scrtCaptureExit+(" +
+        MarkerExpression(end) + "))"
+    )
+    screen = tab.Screen
+    previous_sync = screen.Synchronous
+    previous_ignore_escape = screen.IgnoreEscape
+    try:
+        if not tab.Session.Connected:
+            return ("disconnected", None)
+        screen.IgnoreEscape = True
+        screen.Synchronous = True
+        screen.Send(probe + "\r")
+        if not screen.WaitForString(ready, 15):
+            return ("not_ready" if tab.Session.Connected else "disconnected", None)
+        if not tab.Session.Connected:
+            return ("disconnected", None)
+        screen.Send(command + "\r")
+        if not screen.WaitForString(started, 15):
+            return ("not_started" if tab.Session.Connected else "disconnected", None)
+        output = screen.ReadString(end, duration + 60)
+        if not screen.MatchIndex:
+            return ("timeout" if tab.Session.Connected else "disconnected", None)
+        match = re.search(re.escape(status_marker) + r"(-?\d+)\s*$", output)
+        if not match:
+            return ("unknown", None)
+        return ("completed", int(match.group(1)))
+    finally:
+        screen.Synchronous = previous_sync
+        screen.IgnoreEscape = previous_ignore_escape
+
+
+def VerifyCaptureFile(capture_file):
+    """Require a PCAPNG section header and let TShark validate the file."""
+    try:
+        with open(capture_file, "rb") as capture:
+            if capture.read(4) != b"\x0a\x0d\x0d\x0a":
+                return "The file is empty or does not have a PCAPNG section header."
+    except (IOError, OSError) as error:
+        return "Unable to read the capture file: " + str(error)
+    code, output, error = RunProcess([TSHARK_EXE, "-r", capture_file, "-q"])
+    if code != 0:
+        return "TShark could not read the capture file:\n" + DecodeOutput(error)
+    return None
+
+
 def OpenInWireshark(capture_file):
     if not os.path.isfile(WIRESHARK_EXE):
         crt.Dialog.MessageBox(
@@ -290,7 +429,9 @@ def OpenInWireshark(capture_file):
         )
 
 
-def CapturePackets():
+def CapturePackets(session_parts):
+    if not CheckNpcap():
+        return
     interfaces = GetInterfaces()
     if not interfaces:
         return
@@ -305,16 +446,11 @@ def CapturePackets():
 
     duration = GetDuration()
     if duration is None:
-        crt.Dialog.MessageBox(
-            "Invalid duration. Enter a whole number from 1 to 86400.",
-            "TShark",
-            0
-        )
         return
 
     interface_number, interface_name = selected_interface
     filter_name, capture_filter = selected_filter
-    capture_file = MakeCapturePath(interface_name)
+    capture_file = MakeCapturePath(interface_name, session_parts)
 
     if not capture_file:
         return
@@ -329,6 +465,23 @@ def CapturePackets():
         "\n\nStart capture?"
     )
 
+    tab = GetTSharkTab()
+    if tab is None:
+        return
+    try:
+        tab.Activate()
+    except Exception as error:
+        crt.Dialog.MessageBox(
+            "Unable to activate the TShark tab:\n" + str(error),
+            "TShark Capture Error",
+            0
+        )
+        return
+
+    message += (
+        "\n\nConfirm the TShark tab is at an idle PowerShell prompt "
+        "with no command partially entered. The script will send a readiness probe."
+    )
     if crt.Dialog.MessageBox(message, "Confirm TShark Capture", 4) != 6:
         return
 
@@ -342,30 +495,38 @@ def CapturePackets():
     if capture_filter:
         args.extend(["-f", capture_filter])
 
-    crt.Dialog.MessageBox(
-        "Capture is starting.\n\n"
-        "TShark will run for up to " + str(duration) + " seconds.\n"
-        "The script will wait for the capture to finish.",
-        "TShark Capture",
-        0
-    )
-
-    code, output, error = RunProcess(args)
-
-    if code != 0:
+    try:
+        status, exit_code = RunCaptureInTab(tab, args, duration)
+    except Exception as error:
         crt.Dialog.MessageBox(
-            "TShark capture failed.\n"
-            "Exit code: " + str(code) + "\n\n" +
-            DecodeOutput(error) + "\n" + DecodeOutput(output),
+            "Unable to run or monitor the capture in the TShark tab:\n" +
+            str(error) + "\n\nCheck the terminal; the capture may still be running.",
             "TShark Capture Error",
             0
         )
         return
 
-    if not os.path.isfile(capture_file):
+    if status != "completed" or exit_code != 0:
+        if status == "completed":
+            if exit_code == -1:
+                message = "PowerShell could not start or complete TShark."
+            else:
+                message = "TShark returned exit code: " + str(exit_code) + "."
+            message += " Check the TShark terminal."
+        else:
+            message = (
+                "Capture status: " + status + ". Check the TShark terminal; "
+                "the capture may still be running."
+            )
+        message += "\n\nOutput path:\n" + capture_file
+        crt.Dialog.MessageBox(message, "TShark Capture Error", 0)
+        return
+
+    validation_error = VerifyCaptureFile(capture_file)
+    if validation_error:
         crt.Dialog.MessageBox(
-            "TShark returned successfully, but the capture file was not found:\n" +
-            capture_file,
+            "TShark returned successfully, but the capture could not be verified.\n\n" +
+            validation_error + "\n\nOutput path:\n" + capture_file,
             "TShark Capture Error",
             0
         )
@@ -409,6 +570,10 @@ def OpenExistingCapture():
 
 
 def Main():
+    try:
+        session_parts = GetSessionPathParts(crt.GetScriptTab().Session)
+    except Exception:
+        session_parts = None
     if not os.path.isfile(TSHARK_EXE):
         crt.Dialog.MessageBox(
             "TShark executable not found:\n" + TSHARK_EXE,
@@ -430,24 +595,21 @@ def Main():
                 )
                 return
 
-    while True:
-        choice = PromptChoice(
-            "TShark Capture v" + SCRIPT_VERSION,
-            "Choose an action:",
-            [
-                "Capture packets to PCAPNG",
-                "Open an existing PCAP / PCAPNG",
-                "Exit"
-            ],
-            1
-        )
+    choice = PromptChoice(
+        "TShark Capture v" + SCRIPT_VERSION,
+        "Choose an action:",
+        [
+            "Capture packets to PCAPNG",
+            "Open an existing PCAP / PCAPNG",
+            "Exit"
+        ],
+        1
+    )
 
-        if choice is None or choice == 2:
-            return
-        elif choice == 0:
-            CapturePackets()
-        elif choice == 1:
-            OpenExistingCapture()
+    if choice == 0:
+        CapturePackets(session_parts)
+    elif choice == 1:
+        OpenExistingCapture()
 
 
 Main()
