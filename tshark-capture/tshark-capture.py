@@ -14,7 +14,7 @@ SCRIPT_VERSION = "1.0"
 
 TSHARK_EXE = r"C:\Program Files\Wireshark\tshark.exe"
 WIRESHARK_EXE = r"C:\Program Files\Wireshark\Wireshark.exe"
-CAPTURE_DIR = r"C:\Logs\TShark"
+CAPTURE_DIR = r"C:\LOGS CRT\TShark"
 
 CAPTURE_FILTERS = [
     ("All traffic", ""),
@@ -149,25 +149,53 @@ def GetDuration():
     return duration
 
 
-def MakeCapturePath(adapter_name):
-    if not os.path.isdir(CAPTURE_DIR):
-        try:
-            os.makedirs(CAPTURE_DIR)
-        except Exception as error:
-            crt.Dialog.MessageBox(
-                "Unable to create capture directory:\n" +
-                CAPTURE_DIR + "\n\n" + str(error),
-                "TShark Error",
-                0
-            )
-            return None
+def GetSessionPathParts():
+    """Return sanitized SecureCRT session folder and session name.
 
-    safe_name = re.sub(r"[^A-Za-z0-9_-]", "", adapter_name.replace(" ", "_"))
-    timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
-    return os.path.join(
-        CAPTURE_DIR,
-        safe_name + "_" + timestamp + ".pcapng"
+    Session.Path is relative to SecureCRT's Sessions directory. The final
+    component is the session name; preceding components are its %F folder.
+    """
+    try:
+        session_path = crt.Session.Path
+    except Exception:
+        session_path = "Default"
+
+    session_path = session_path.replace("/", "\\").strip("\\")
+    parts = [part for part in session_path.split("\\") if part]
+
+    if not parts:
+        parts = ["Default"]
+
+    safe_parts = []
+    for part in parts:
+        safe = re.sub(r"[^A-Za-z0-9._ -]", "_", part).strip(" .")
+        safe_parts.append(safe if safe else "Default")
+
+    return (safe_parts[:-1], safe_parts[-1])
+
+
+def MakeCapturePath(adapter_name):
+    session_folders, session_name = GetSessionPathParts()
+    output_dir = os.path.join(CAPTURE_DIR, *session_folders, session_name)
+
+    try:
+        if not os.path.isdir(output_dir):
+            os.makedirs(output_dir)
+    except Exception as error:
+        crt.Dialog.MessageBox(
+            "Unable to create capture directory:\n" +
+            output_dir + "\n\n" + str(error),
+            "TShark Error",
+            0
+        )
+        return None
+
+    safe_adapter = re.sub(
+        r"[^A-Za-z0-9_-]", "", adapter_name.replace(" ", "_")
     )
+    timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+    filename = session_name + "_" + timestamp + "_" + safe_adapter + ".pcapng"
+    return os.path.join(output_dir, filename)
 
 
 def OpenInWireshark(capture_file):
