@@ -1,6 +1,6 @@
 # $language = "python"
 # $interface = "1.0"
-#
+
 # TShark Capture
 # Captures packets to PCAPNG files and optionally opens them in Wireshark.
 # Run from SecureCRT on Windows.
