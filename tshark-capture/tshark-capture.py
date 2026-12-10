@@ -176,7 +176,7 @@ def GetSessionPathParts():
 
 def MakeCapturePath(adapter_name):
     session_folders, session_name = GetSessionPathParts()
-    output_dir = os.path.join(CAPTURE_DIR, *session_folders, session_name)
+    output_dir = os.path.join(CAPTURE_DIR, *session_folders)
 
     try:
         if not os.path.isdir(output_dir):
