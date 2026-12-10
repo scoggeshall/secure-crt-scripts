@@ -4,13 +4,13 @@ Capture packets from Windows network adapters to PCAPNG files, then inspect the 
 
 ## Files
 
-- `tshark-capture.py` - SecureCRT Python script.
+- `tshark-capture.py` - the only script required for this workflow.
 
 ## Requirements
 
 - Windows
 - SecureCRT with Python scripting enabled
-- A saved, root-level session named `TShark`, configured as a Windows Local Shell running PowerShell
+- A saved session named `TShark`, configured as a Windows Local Shell running PowerShell
 - Wireshark installed, including TShark
 - Npcap installed for packet capture
 - Permission to capture on the selected adapter
@@ -72,7 +72,7 @@ TShark writes the capture in PCAPNG format (`.pcapng`); the extension is retaine
 
 ## Usage
 
-1. Connect the saved root-level `TShark` session in the same SecureCRT window. Ensure its PowerShell terminal is idle at a prompt with no partially entered command.
+1. Manually connect the saved `TShark` session in the same SecureCRT window. It may be in any session folder. Ensure its PowerShell terminal is idle at a prompt with no partially entered command.
 2. Select the originating session tab, or remain in `TShark` if that is the intended origin.
 3. Select **Script > Run** and run `tshark-capture.py`.
 4. Choose **Capture packets to PCAPNG**, then select the adapter, capture filter, and duration. Supply a fallback name if prompted.
@@ -86,9 +86,9 @@ Choose **Open an existing PCAP / PCAPNG** to inspect a previously saved capture.
 - The selected interface number is obtained dynamically from TShark, so the script adapts if Windows changes interface ordering.
 - All TShark interfaces remain available for manual selection, including Ethernet and Wi-Fi. Windows adapter GUID correlation and `Get-NetAdapter -Physical` prioritization are not implemented; verify the selected interface yourself.
 - The filter is a capture filter (BPF syntax), not a Wireshark display filter.
-- The script locates a connected `TShark` tab using SecureCRT's tab APIs and sends a quoted command to its PowerShell terminal. It does not open a separate terminal. Interface discovery runs TShark separately without a console window; Wireshark opens only when requested.
+- The script locates a connected tab using its saved session path (not its caption), matching the final component `TShark` regardless of folder, and sends a quoted command to its PowerShell terminal. It does not open a separate terminal. Interface discovery runs TShark separately without a console window; Wireshark opens only when requested.
 - The script does not connect or reconnect `TShark`: open it manually first. This avoids duplicate tabs and avoids triggering a session logon script while another script is running. SecureCRT exposes tabs in the current window to the script, so a `TShark` tab in another window is not sufficient.
-- If multiple connected root-level `TShark` tabs exist, leave only one connected and retry; no tab is chosen automatically.
+- If multiple connected sessions named `TShark` exist, the script lists their session paths. Leave only one connected and retry; no tab is chosen automatically.
 - SecureCRT cannot run one script from another. In the `TShark` session's **Session Options > Connection > Logon Actions**, clear **Logon script** if it points to this script. Run this script manually instead.
 - The script executes one menu action per launch and exits after completion, cancellation, or error; it does not restart the menu. A separately configured logon script or external launcher may still launch scripts independently.
 - The script sends a uniquely marked PowerShell readiness probe, then waits for a command-start marker and a completion marker containing the exit code. The completion timeout is the requested duration plus 60 seconds. If a marker is not detected or the tab disconnects, the result is unknown: check the terminal, since the capture may still be running.
@@ -99,9 +99,3 @@ Choose **Open an existing PCAP / PCAPNG** to inspect a previously saved capture.
 - The terminal protocol, Npcap check, PCAPNG validation, and Wireshark launch still need validation on the installed Windows/SecureCRT setup.
 - If capture fails with an access error, verify Npcap installation and Windows capture permissions. Running SecureCRT elevated may be necessary on some systems.
 - If Wireshark is installed outside the default location, update `TSHARK_EXE` and `WIRESHARK_EXE` in the script.
-
-## Development tests
-
-Run `python tshark-capture/test_tshark_capture.py` from the repository root.
-The tests use Python 3 and mocked SecureCRT and subprocess interfaces; they
-do not replace live Windows/SecureCRT validation.

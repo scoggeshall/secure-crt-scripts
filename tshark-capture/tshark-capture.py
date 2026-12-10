@@ -300,15 +300,15 @@ def MakeCapturePath(adapter_name, session_parts):
 
 
 def GetTSharkTab():
-    """Find a connected, root-level saved TShark session in this window."""
+    """Find one connected saved TShark session in this window."""
     matches = []
     try:
         for index in range(1, crt.GetTabCount() + 1):
             tab = crt.GetTab(index)
             parts = GetSessionPathParts(tab.Session, False)
-            if parts and not parts[0] and parts[1].lower() == "tshark":
+            if parts and parts[1].lower() == "tshark":
                 if tab.Session.Connected:
-                    matches.append(tab)
+                    matches.append((tab, "\\".join(parts[0] + [parts[1]])))
     except Exception as error:
         crt.Dialog.MessageBox(
             "Unable to inspect SecureCRT tabs:\n" + str(error),
@@ -317,19 +317,21 @@ def GetTSharkTab():
         )
         return None
     if len(matches) == 1:
-        return matches[0]
+        return matches[0][0]
     if len(matches) > 1:
         crt.Dialog.MessageBox(
             "More than one connected TShark session is open. Leave only "
-            "one connected TShark tab in this window and retry.",
+            "one connected TShark tab in this window and retry.\n\n" +
+            "\n".join([path for tab, path in matches]),
             "TShark Capture Error",
             0
         )
         return None
     crt.Dialog.MessageBox(
-        "No connected root-level saved TShark session was found in this "
-        "SecureCRT window. Open it manually, ensure PowerShell is at an "
-        "idle prompt, and run the script again.",
+        "No connected saved session named TShark was found in this "
+        "SecureCRT window. Open the saved session manually (it may be "
+        "inside a session folder), ensure PowerShell is at an idle prompt, "
+        "and run the script again.",
         "TShark Capture Error",
         0
     )
