@@ -33,6 +33,19 @@ Path:
 
 ---
 
+### TShark Capture
+Captures local Windows network traffic to PCAPNG files for later inspection in Wireshark.
+
+- Dynamically lists capture interfaces (Ethernet, Wi-Fi, and other adapters)
+- Supports common capture filters and timed captures
+- Saves timestamped PCAPNG files
+- Opens completed or existing captures in Wireshark
+
+Path:
+`tshark-capture/tshark-capture.py`
+
+---
+
 ### Quick Logo All
 Closes all SecureCRT tabs cleanly.
 
@@ -47,8 +60,8 @@ Path:
 
 ## Design Principles
 
-- No hardcoded paths 
-- Scripts operate on active SecureCRT context
+- No hardcoded paths where practical; configurable paths are kept at the top of scripts
+- Scripts operate on active SecureCRT context where appropriate
 - Prefer detection over user input
 - Safe execution (confirm before sending commands)
 - Portable across environments
@@ -60,7 +73,7 @@ Path:
 All scripts are intended to be:
 
 1. Run inside SecureCRT
-2. Context-aware (selection, screen, clipboard)
+2. Context-aware (selection, screen, clipboard) where applicable
 3. Fast to execute during live troubleshooting
 
 ---
@@ -70,7 +83,7 @@ All scripts are intended to be:
 Each script is self-contained:
 
 - script file
-- documentation (a README, or for script families a shared guide such as the
+- documentation (a README, or for script families a shared guide)
 - supporting data (if required)
 
 This allows scripts to be:
@@ -86,4 +99,3 @@ This allows scripts to be:
 - Shared helper module
 - Logging consistency
 - Additional network automation scripts
-
